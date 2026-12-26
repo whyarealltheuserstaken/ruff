@@ -83,7 +83,7 @@ pub(crate) fn check_noqa(
             .parent()
             .into_iter()
             .chain(diagnostic.range().map(TextRange::start))
-            .map(|position| noqa_line_for.resolve(position))
+            .flat_map(|position| noqa_line_for.candidate_offsets(position))
             .unique();
 
         for noqa_offset in noqa_offsets {

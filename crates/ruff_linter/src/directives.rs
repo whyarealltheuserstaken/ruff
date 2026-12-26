@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use bitflags::bitflags;
 
-use ruff_python_ast::token::{TokenKind, Tokens};
+use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_index::Indexer;
 use ruff_python_trivia::CommentRanges;
 use ruff_source_file::LineRanges;
@@ -182,6 +182,14 @@ fn extract_noqa_line_for(tokens: &Tokens, locator: &Locator, indexer: &Indexer) 
             + usize::from(shebang_mapping.is_some()),
     );
 
+    // A wrapped `def` / `async def` header can carry a `# noqa` on its closing line. Unlike
+    // backslash continuations, the opening line is not remapped: a `# noqa` on the `def` line
+    // must keep working, and a `# noqa` on the closing `):` line must also suppress diagnostics
+    // reported on the function name.
+    for (range, last_line_offset) in wrapped_function_headers(tokens, locator) {
+        mappings.push_wrapped_function_header(range, last_line_offset);
+    }
+
     let all_mappings = SortedMergeIter {
         left: interpolated_string_mappings.into_iter().peekable(),
         right: string_mappings.into_iter().peekable(),
@@ -199,6 +207,132 @@ fn extract_noqa_line_for(tokens: &Tokens, locator: &Locator, indexer: &Indexer) 
     }
 
     mappings
+}
+
+/// Return wrapped `def` and `async def` headers that span more than one physical line.
+///
+/// Each entry is the physical line containing the function name and an offset on the last
+/// physical line of the header. Header diagnostics such as `PLR0913` are reported on the
+/// function name, so only that line consults a `# noqa` on the closing `):` or `-> Ret:` line.
+fn wrapped_function_headers(tokens: &Tokens, locator: &Locator) -> Vec<(TextRange, TextSize)> {
+    let tokens = &**tokens;
+    let mut headers = Vec::new();
+
+    for (index, token) in tokens.iter().enumerate() {
+        if token.kind() == TokenKind::Def
+            && let Some(header) = wrapped_function_header(tokens, index, locator)
+        {
+            headers.push(header);
+        }
+    }
+
+    headers
+}
+
+/// Parse one `def` header and, if it wraps, return the function-name line and closing-line offset.
+fn wrapped_function_header(
+    tokens: &[Token],
+    def_index: usize,
+    locator: &Locator,
+) -> Option<(TextRange, TextSize)> {
+    let mut index = next_header_token(tokens, def_index + 1)?;
+    // Soft keywords such as `match` are identifiers in this position, but the raw token
+    // stream still uses the keyword token kind.
+    let name = &tokens[index];
+    if matches!(
+        name.kind(),
+        TokenKind::Lpar | TokenKind::Lsqb | TokenKind::Colon | TokenKind::EndOfFile
+    ) {
+        return None;
+    }
+
+    index = next_header_token(tokens, index + 1)?;
+    if tokens[index].kind() == TokenKind::Lsqb {
+        index = skip_balanced(tokens, index)?;
+        index = next_header_token(tokens, index)?;
+    }
+    if tokens[index].kind() != TokenKind::Lpar {
+        return None;
+    }
+    index = skip_balanced(tokens, index)?;
+    index = next_header_token(tokens, index)?;
+
+    if tokens[index].kind() == TokenKind::Rarrow {
+        index = skip_return_annotation(tokens, index + 1)?;
+    }
+    if tokens[index].kind() != TokenKind::Colon {
+        return None;
+    }
+
+    let name_line_start = locator.line_start(name.start());
+    let closing_line_start = locator.line_start(tokens[index].start());
+    if name_line_start == closing_line_start {
+        return None;
+    }
+
+    Some((
+        TextRange::new(name_line_start, locator.full_line_end(name.start())),
+        closing_line_start,
+    ))
+}
+
+/// Return the next token that can appear in a function header, skipping trivia and indentation.
+fn next_header_token(tokens: &[Token], mut index: usize) -> Option<usize> {
+    while let Some(token) = tokens.get(index) {
+        if !matches!(
+            token.kind(),
+            TokenKind::Comment
+                | TokenKind::Newline
+                | TokenKind::NonLogicalNewline
+                | TokenKind::Indent
+                | TokenKind::Dedent
+        ) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Skip a balanced `(...)`, `[...]`, or `{...}` group and return the index after its closer.
+fn skip_balanced(tokens: &[Token], open_index: usize) -> Option<usize> {
+    let mut depth = 0u32;
+    for (index, token) in tokens.iter().enumerate().skip(open_index) {
+        match token.kind() {
+            TokenKind::Lpar | TokenKind::Lsqb | TokenKind::Lbrace => {
+                depth = depth.saturating_add(1);
+            }
+            TokenKind::Rpar | TokenKind::Rsqb | TokenKind::Rbrace => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+            TokenKind::EndOfFile => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Return the index of the `:` that ends a return annotation starting at `index`.
+fn skip_return_annotation(tokens: &[Token], mut index: usize) -> Option<usize> {
+    let mut depth = 0u32;
+    while let Some(token) = tokens.get(index) {
+        match token.kind() {
+            TokenKind::Lpar | TokenKind::Lsqb | TokenKind::Lbrace => {
+                depth = depth.saturating_add(1);
+            }
+            TokenKind::Rpar | TokenKind::Rsqb | TokenKind::Rbrace => {
+                depth = depth.saturating_sub(1);
+            }
+            TokenKind::Colon if depth == 0 => return Some(index),
+            TokenKind::Newline | TokenKind::EndOfFile if depth == 0 => return None,
+            _ => {}
+        }
+        index += 1;
+    }
+    None
 }
 
 /// Extract a set of ranges over which to disable isort.
@@ -356,6 +490,7 @@ mod tests {
     use ruff_python_index::Indexer;
     use ruff_python_parser::parse_module;
     use ruff_python_trivia::CommentRanges;
+    use ruff_source_file::LineRanges;
     use ruff_text_size::{TextLen, TextRange, TextSize};
 
     use crate::Locator;
@@ -381,26 +516,26 @@ y = 2 \
     + 1
 z = x + 1";
 
-        assert_eq!(noqa_mappings(contents), NoqaMapping::default());
+        assert_eq!(noqa_mappings(contents).remap_ranges(), &[]);
 
         let contents = "
 x = 1
 y = 2
 z = x + 1";
-        assert_eq!(noqa_mappings(contents), NoqaMapping::default());
+        assert_eq!(noqa_mappings(contents).remap_ranges(), &[]);
 
         let contents = "x = 1
 y = 2
 z = x + 1
         ";
-        assert_eq!(noqa_mappings(contents), NoqaMapping::default());
+        assert_eq!(noqa_mappings(contents).remap_ranges(), &[]);
 
         let contents = "x = 1
 
 y = 2
 z = x + 1
         ";
-        assert_eq!(noqa_mappings(contents), NoqaMapping::default());
+        assert_eq!(noqa_mappings(contents).remap_ranges(), &[]);
 
         let contents = "x = '''abc
 def
@@ -409,8 +544,8 @@ ghi
 y = 2
 z = x + 1";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(22))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(0), TextSize::from(22))]
         );
 
         let contents = "x = 1
@@ -420,8 +555,8 @@ ghi
 '''
 z = 2";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(6), TextSize::from(28))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(6), TextSize::from(28))]
         );
 
         let contents = "x = 1
@@ -430,8 +565,8 @@ def
 ghi
 '''";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(6), TextSize::from(28))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(6), TextSize::from(28))]
         );
 
         let contents = "x = f'abc {
@@ -442,8 +577,8 @@ a
 y = 2
 ";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(32))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(0), TextSize::from(32))]
         );
 
         let contents = "x = f'''abc
@@ -453,8 +588,8 @@ ghi
 y = 2
 z = x + 1";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(23))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(0), TextSize::from(23))]
         );
 
         let contents = "x = 1
@@ -464,8 +599,8 @@ ghi
 '''
 z = 2";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(6), TextSize::from(29))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(6), TextSize::from(29))]
         );
 
         let contents = "x = 1
@@ -474,8 +609,8 @@ def
 ghi
 '''";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(6), TextSize::from(29))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(6), TextSize::from(29))]
         );
 
         let contents = "x = 1
@@ -485,8 +620,8 @@ fstring''' f'another nested'}
 end'''
 ";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(6), TextSize::from(70))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(6), TextSize::from(70))]
         );
 
         let contents = "x = 1
@@ -496,41 +631,41 @@ interpolated string''' f'another nested'}
 end'''
 ";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(6), TextSize::from(82))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(6), TextSize::from(82))]
         );
 
         let contents = "x = 1
 y = f'normal'
 z = f'another but {f'nested but {f'still single line'} nested'}'
 ";
-        assert_eq!(noqa_mappings(contents), NoqaMapping::default());
+        assert_eq!(noqa_mappings(contents).remap_ranges(), &[]);
 
         let contents = "x = 1
 y = t'normal'
 z = t'another but {t'nested but {t'still single line'} nested'}'
 ";
-        assert_eq!(noqa_mappings(contents), NoqaMapping::default());
+        assert_eq!(noqa_mappings(contents).remap_ranges(), &[]);
 
         let contents = "x = 1
 y = f'normal'
 z = f'another but {t'nested but {f'still single line'} nested'}'
 ";
-        assert_eq!(noqa_mappings(contents), NoqaMapping::default());
+        assert_eq!(noqa_mappings(contents).remap_ranges(), &[]);
 
         let contents = r"x = \
     1";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(6))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(0), TextSize::from(6))]
         );
 
         let contents = r"from foo import \
     bar as baz, \
     qux as quux";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(36))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(0), TextSize::from(36))]
         );
 
         let contents = r"
@@ -543,12 +678,12 @@ x = \
 y = \
     2";
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([
+            noqa_mappings(contents).remap_ranges(),
+            [
                 TextRange::new(TextSize::from(7), TextSize::from(43)),
                 TextRange::new(TextSize::from(65), TextSize::from(71)),
                 TextRange::new(TextSize::from(77), TextSize::from(83)),
-            ])
+            ]
         );
 
         // https://github.com/astral-sh/ruff/issues/7530
@@ -559,8 +694,94 @@ assert foo, \
 "
         .trim();
         assert_eq!(
-            noqa_mappings(contents),
-            NoqaMapping::from_iter([TextRange::new(TextSize::from(0), TextSize::from(48))])
+            noqa_mappings(contents).remap_ranges(),
+            [TextRange::new(TextSize::from(0), TextSize::from(48))]
+        );
+    }
+
+    #[test]
+    fn wrapped_function_header_candidates() {
+        // A wrapped `def` header keeps the function name on the opening line and also consults
+        // the closing `):` line. Inner parameter lines are not remapped.
+        let contents = "\
+def foo(
+    a,
+):
+    pass
+";
+        let mapping = noqa_mappings(contents);
+        let locator = Locator::new(contents);
+        let def_offset = TextSize::from(4);
+        let parameter_offset = TextSize::try_from(contents.find("    a").unwrap()).unwrap();
+        let closing_offset = TextSize::try_from(contents.find("):").unwrap()).unwrap();
+        let body_offset = TextSize::try_from(contents.find("pass").unwrap()).unwrap();
+
+        assert_eq!(
+            mapping.candidate_offsets(def_offset).collect::<Vec<_>>(),
+            vec![def_offset, locator.line_start(closing_offset)]
+        );
+        assert_eq!(
+            mapping
+                .candidate_offsets(parameter_offset)
+                .collect::<Vec<_>>(),
+            vec![parameter_offset]
+        );
+        assert_eq!(
+            mapping
+                .candidate_offsets(closing_offset)
+                .collect::<Vec<_>>(),
+            vec![closing_offset]
+        );
+        assert_eq!(
+            mapping.candidate_offsets(body_offset).collect::<Vec<_>>(),
+            vec![body_offset]
+        );
+
+        // Single-line headers are unchanged.
+        let contents = "def foo(a):\n    pass\n";
+        let mapping = noqa_mappings(contents);
+        let def_offset = TextSize::from(4);
+        assert_eq!(
+            mapping.candidate_offsets(def_offset).collect::<Vec<_>>(),
+            vec![def_offset]
+        );
+
+        // Other multiline expressions are not wrapped function headers.
+        let contents = "foo(\n    undefined_name\n)\n";
+        let mapping = noqa_mappings(contents);
+        let call_offset = TextSize::new(0);
+        assert_eq!(
+            mapping.candidate_offsets(call_offset).collect::<Vec<_>>(),
+            vec![call_offset]
+        );
+
+        // Comment-only lines remain independent of a following `# noqa`.
+        let contents = "# )\n# )  # noqa: ERA001\n";
+        let mapping = noqa_mappings(contents);
+        assert_eq!(
+            mapping
+                .candidate_offsets(TextSize::new(0))
+                .collect::<Vec<_>>(),
+            vec![TextSize::new(0)]
+        );
+    }
+
+    #[test]
+    fn wrapped_async_generic_and_annotated_headers() {
+        let contents = "\
+async def foo[T](
+    value: T
+) -> T:
+    return value
+";
+        let mapping = noqa_mappings(contents);
+        let locator = Locator::new(contents);
+        let name_offset = TextSize::try_from(contents.find("foo").unwrap()).unwrap();
+        let closing_offset = TextSize::try_from(contents.find(") -> T:").unwrap()).unwrap();
+
+        assert_eq!(
+            mapping.candidate_offsets(name_offset).collect::<Vec<_>>(),
+            vec![name_offset, locator.line_start(closing_offset)]
         );
     }
 

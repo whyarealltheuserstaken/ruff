@@ -10,7 +10,7 @@ use anyhow::Result;
 use itertools::Itertools;
 use log::warn;
 
-use ruff_db::diagnostic::{Diagnostic, LintName};
+use ruff_db::diagnostic::{Diagnostic, LintName, SecondaryCode};
 use ruff_python_ast::script::ScriptTag;
 use ruff_python_trivia::PythonWhitespace;
 use ruff_python_trivia::{CommentRanges, Cursor, indentation_at_offset};
@@ -159,7 +159,18 @@ pub(crate) fn rule_is_ignored(
     comment_ranges: &CommentRanges,
     locator: &Locator,
 ) -> bool {
-    let offset = noqa_line_for.resolve(offset);
+    noqa_line_for
+        .candidate_offsets(offset)
+        .any(|offset| rule_is_ignored_on_line(code, offset, comment_ranges, locator))
+}
+
+/// Returns `true` if the given [`Rule`] is ignored by a `noqa` comment on the line of `offset`.
+fn rule_is_ignored_on_line(
+    code: Rule,
+    offset: TextSize,
+    comment_ranges: &CommentRanges,
+    locator: &Locator,
+) -> bool {
     let line_range = locator.line_range(offset);
     let &[comment_range] = comment_ranges.comments_in_range(line_range) else {
         return false;
@@ -994,30 +1005,45 @@ fn find_suppression_comments<'a>(
 
         // Is the violation ignored by a `noqa` directive on the parent line?
         if let Some(parent) = message.parent() {
-            if let Some(directive_line) =
-                directives.find_line_with_directive(noqa_line_for.resolve(parent))
-            {
-                match &directive_line.directive {
-                    Directive::All(_) => {
-                        comments_by_line.push(None);
-                        continue;
-                    }
-                    Directive::Codes(codes) => {
-                        if message
-                            .secondary_code()
-                            .is_some_and(|code| codes.includes(code))
-                        {
-                            comments_by_line.push(None);
-                            continue;
-                        }
-                    }
-                }
+            if noqa_line_for.candidate_offsets(parent).any(|offset| {
+                directives
+                    .find_line_with_directive(offset)
+                    .is_some_and(|directive_line| {
+                        noqa_directive_suppresses(
+                            &directive_line.directive,
+                            message.secondary_code().map(SecondaryCode::as_str),
+                        )
+                    })
+            }) {
+                comments_by_line.push(None);
+                continue;
             }
         }
 
         let noqa_offset = message
             .range()
             .map_or_default(|range| noqa_line_for.resolve(range.start()));
+
+        // A diagnostic on the function-name line of a wrapped `def` or `async def` header can
+        // also be suppressed by a `noqa` on the header's closing line.
+        if message.range().is_some_and(|range| {
+            noqa_line_for
+                .candidate_offsets(range.start())
+                .filter(|offset| *offset != noqa_offset)
+                .any(|offset| {
+                    directives
+                        .find_line_with_directive(offset)
+                        .is_some_and(|directive_line| {
+                            noqa_directive_suppresses(
+                                &directive_line.directive,
+                                message.secondary_code().map(SecondaryCode::as_str),
+                            )
+                        })
+                })
+        }) {
+            comments_by_line.push(None);
+            continue;
+        }
 
         // Or ignored by a `noqa` directive on the diagnostic's line itself?
         let existing_noqa =
@@ -1322,15 +1348,52 @@ impl<'a> NoqaDirectives<'a> {
 
 /// Remaps offsets falling into one of the ranges to instead check for a noqa comment on the
 /// line specified by the offset.
+///
+/// Wrapped `def` and `async def` headers are stored separately. A diagnostic on the function-name
+/// line still matches a `noqa` on that line, and can also match a `noqa` on the header's closing
+/// line.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct NoqaMapping {
     ranges: Vec<TextRange>,
+    wrapped_headers: Vec<WrappedFunctionHeader>,
+}
+
+/// A `def` or `async def` header that spans more than one physical line.
+#[derive(Debug, PartialEq, Eq)]
+struct WrappedFunctionHeader {
+    /// Physical line containing the function name.
+    name_line: TextRange,
+    /// An offset on the last physical line of the header.
+    last_line_offset: TextSize,
+}
+
+/// Offsets whose lines should be consulted for a `noqa` directive covering a diagnostic.
+#[derive(Debug, Clone)]
+pub(crate) struct NoqaCandidateOffsets {
+    offsets: [TextSize; 2],
+    len: u8,
+    index: u8,
+}
+
+impl Iterator for NoqaCandidateOffsets {
+    type Item = TextSize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.index < self.len {
+            let offset = self.offsets[usize::from(self.index)];
+            self.index += 1;
+            Some(offset)
+        } else {
+            None
+        }
+    }
 }
 
 impl NoqaMapping {
     pub(crate) fn with_capacity(capacity: usize) -> Self {
         Self {
             ranges: Vec::with_capacity(capacity),
+            wrapped_headers: Vec::new(),
         }
     }
 
@@ -1353,6 +1416,49 @@ impl NoqaMapping {
         }
     }
 
+    /// Returns the offsets whose lines may suppress a diagnostic at `offset`.
+    ///
+    /// The first offset is the diagnostic's usual `noqa` line, after applying remappings for
+    /// backslash continuations, multiline strings, and the shebang. If `offset` lies on the
+    /// function-name line of a wrapped `def` or `async def` header, the header's closing line is
+    /// also included so a `# noqa` there is honored.
+    pub(crate) fn candidate_offsets(&self, offset: TextSize) -> NoqaCandidateOffsets {
+        let primary = self.resolve(offset);
+        let mut offsets = [primary, primary];
+        let mut len = 1;
+
+        if let Some(last_line_offset) = self.wrapped_function_header_end(offset)
+            && last_line_offset != primary
+        {
+            offsets[1] = last_line_offset;
+            len = 2;
+        }
+
+        NoqaCandidateOffsets {
+            offsets,
+            len,
+            index: 0,
+        }
+    }
+
+    /// If `offset` falls on the function-name line of a wrapped header, return an offset on that
+    /// header's last physical line.
+    fn wrapped_function_header_end(&self, offset: TextSize) -> Option<TextSize> {
+        let index = self.wrapped_headers.binary_search_by(|header| {
+            if header.name_line.end() <= offset {
+                std::cmp::Ordering::Less
+            } else if header.name_line.contains(offset) {
+                std::cmp::Ordering::Equal
+            } else {
+                std::cmp::Ordering::Greater
+            }
+        });
+
+        index
+            .ok()
+            .map(|index| self.wrapped_headers[index].last_line_offset)
+    }
+
     pub(crate) fn push_mapping(&mut self, range: TextRange) {
         if let Some(last_range) = self.ranges.last_mut() {
             // Strictly sorted insertion
@@ -1371,6 +1477,32 @@ impl NoqaMapping {
         }
 
         self.ranges.push(range);
+    }
+
+    /// Record a wrapped function header whose closing line can carry a `noqa`.
+    pub(crate) fn push_wrapped_function_header(
+        &mut self,
+        name_line: TextRange,
+        last_line_offset: TextSize,
+    ) {
+        self.wrapped_headers.push(WrappedFunctionHeader {
+            name_line,
+            last_line_offset,
+        });
+    }
+
+    /// Returns the ranges that remap a diagnostic onto another `noqa` line.
+    #[cfg(test)]
+    pub(crate) fn remap_ranges(&self) -> &[TextRange] {
+        &self.ranges
+    }
+}
+
+/// Returns `true` if `directive` suppresses a diagnostic with the given secondary code.
+fn noqa_directive_suppresses(directive: &Directive<'_>, code: Option<&str>) -> bool {
+    match directive {
+        Directive::All(_) => true,
+        Directive::Codes(codes) => code.is_some_and(|code| codes.includes(&code)),
     }
 }
 
