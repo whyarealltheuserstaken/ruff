@@ -4,7 +4,10 @@ use itertools::Itertools;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{self as ast, helpers::is_dunder, name::QualifiedName};
-use ruff_python_semantic::{AnyImport, FromImport, Import, Imported, ResolvedReference, Scope};
+use ruff_python_semantic::{
+    AnyImport, BindingId, BindingKind, FromImport, Import, Imported, ResolvedReference, Scope,
+    SubmoduleImport,
+};
 use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::Ranged;
 
@@ -74,16 +77,27 @@ impl Violation for ImportPrivateName {
 
 /// PLC2701
 pub(crate) fn import_private_name(checker: &Checker, scope: &Scope) {
-    for binding_id in scope.binding_ids() {
+    // Include shadowed submodule imports. Unaliased `import foo.bar` binds the
+    // root name `foo`, so a later sibling such as `import foo.baz` would
+    // otherwise hide an earlier private import. Other import styles keep the
+    // previous live-binding behavior when the imported name is later rebound.
+    for (name, binding_id) in scope.all_bindings() {
         let binding = checker.semantic().binding(binding_id);
         let Some(import) = binding.as_any_import() else {
             continue;
         };
 
+        if !matches!(import, AnyImport::SubmoduleImport(_)) && scope.get(name) != Some(binding_id) {
+            continue;
+        }
+
+        // Unaliased dotted imports (`import foo.bar`) are stored as submodule imports.
+        // Check them with the same private-name logic as `import foo.bar as bar` and
+        // `from foo import bar` so PLC2701 does not depend on import style.
         let import_info = match import {
             AnyImport::Import(import) => ImportInfo::from(import),
             AnyImport::FromImport(import) => ImportInfo::from(import),
-            AnyImport::SubmoduleImport(_) => continue,
+            AnyImport::SubmoduleImport(import) => ImportInfo::from(import),
         };
 
         let Some(root_module) = import_info.module_name.first() else {
@@ -128,13 +142,21 @@ pub(crate) fn import_private_name(checker: &Checker, scope: &Scope) {
             continue;
         }
 
-        // Ignore private imports used exclusively for typing.
-        if !binding.references.is_empty()
-            && binding
-                .references()
-                .map(|reference_id| checker.semantic().reference(reference_id))
-                .all(is_typing)
-        {
+        // Ignore private imports used exclusively for typing. Sibling
+        // `import foo.bar` statements share the root binding `foo`, so the
+        // typing check has to look at which attribute each reference uses.
+        let typing_only = if matches!(import, AnyImport::SubmoduleImport(_)) {
+            submodule_import_is_typing_only(
+                checker,
+                scope,
+                name,
+                binding_id,
+                import_info.qualified_name,
+            )
+        } else {
+            import_is_typing_only(checker, [binding_id])
+        };
+        if typing_only {
             continue;
         }
 
@@ -175,6 +197,144 @@ fn is_typing(reference: &ResolvedReference) -> bool {
     reference.in_typing_context() || reference.in_runtime_evaluated_annotation()
 }
 
+/// Returns `true` if `binding_id` is a submodule import used only through
+/// typing references to its own qualified path.
+///
+/// Sibling imports share the root name. A runtime reference such as
+/// `print(foo.public)` counts only for `import foo.public`, and a typing
+/// reference such as `x: foo._Private` counts only for `import foo._Private`.
+/// A bare runtime reference such as `print(foo)` is treated as a use of every
+/// sibling. A non-import rebind ends the sibling walk.
+fn submodule_import_is_typing_only(
+    checker: &Checker,
+    scope: &Scope,
+    name: &str,
+    binding_id: BindingId,
+    qualified_name: &QualifiedName,
+) -> bool {
+    let mut saw_reference = false;
+    for id in sibling_submodule_bindings(checker, scope, name, binding_id) {
+        for reference_id in checker.semantic().binding(id).references() {
+            let reference = checker.semantic().reference(reference_id);
+            match submodule_reference_use(checker, reference, qualified_name.segments()) {
+                SubmoduleReferenceUse::Unrelated => {}
+                SubmoduleReferenceUse::Typing => saw_reference = true,
+                SubmoduleReferenceUse::Runtime => return false,
+            }
+        }
+    }
+    saw_reference
+}
+
+/// Returns this submodule import and any later sibling submodule imports that
+/// still share its root binding.
+fn sibling_submodule_bindings(
+    checker: &Checker,
+    scope: &Scope,
+    name: &str,
+    binding_id: BindingId,
+) -> Vec<BindingId> {
+    let Some(live) = scope.get(name) else {
+        return vec![binding_id];
+    };
+    if live == binding_id {
+        return vec![binding_id];
+    }
+
+    let mut binding_ids = Vec::new();
+    for id in scope.shadowed_bindings(live) {
+        if id == binding_id {
+            binding_ids.push(id);
+            return binding_ids;
+        }
+        if !matches!(
+            checker.semantic().binding(id).kind,
+            BindingKind::SubmoduleImport(_)
+        ) {
+            return vec![binding_id];
+        }
+        binding_ids.push(id);
+    }
+
+    vec![binding_id]
+}
+
+#[derive(Clone, Copy)]
+enum SubmoduleReferenceUse {
+    Unrelated,
+    Typing,
+    Runtime,
+}
+
+/// Classifies one reference to a submodule import's root name.
+fn submodule_reference_use(
+    checker: &Checker,
+    reference: &ResolvedReference,
+    import_segments: &[&str],
+) -> SubmoduleReferenceUse {
+    let typing = is_typing(reference);
+    let matched = match reference_attribute_segments(checker, reference) {
+        // A bare `foo` reference, or a reference we cannot resolve to an
+        // attribute chain, is treated as a use of every sibling import.
+        None => true,
+        Some(segments) if segments.len() == 1 => true,
+        Some(segments) => segments.starts_with(import_segments),
+    };
+
+    if !matched {
+        SubmoduleReferenceUse::Unrelated
+    } else if typing {
+        SubmoduleReferenceUse::Typing
+    } else {
+        SubmoduleReferenceUse::Runtime
+    }
+}
+
+/// Returns the attribute chain of `reference`, such as `foo._Private.sub`.
+fn reference_attribute_segments<'a>(
+    checker: &'a Checker,
+    reference: &ResolvedReference,
+) -> Option<Vec<&'a str>> {
+    let mut expr_id = reference.expression_id()?;
+    let expr = checker.semantic().expression(expr_id)?;
+    let name = expr.as_name_expr()?;
+    let mut segments = vec![name.id.as_str()];
+    let mut current_range = expr.range();
+
+    while let Some(parent_id) = checker.semantic().parent_expression_id(expr_id) {
+        let parent = checker.semantic().expression(parent_id)?;
+        let ast::Expr::Attribute(attr) = parent else {
+            break;
+        };
+        if attr.value.range() != current_range {
+            break;
+        }
+        segments.push(attr.attr.as_str());
+        expr_id = parent_id;
+        current_range = parent.range();
+    }
+
+    Some(segments)
+}
+
+/// Returns `true` if any of `binding_ids` is referenced and every reference is
+/// in a typing context.
+fn import_is_typing_only(
+    checker: &Checker,
+    binding_ids: impl IntoIterator<Item = BindingId>,
+) -> bool {
+    let mut saw_reference = false;
+    for binding_id in binding_ids {
+        for reference_id in checker.semantic().binding(binding_id).references() {
+            saw_reference = true;
+            if !is_typing(checker.semantic().reference(reference_id)) {
+                return false;
+            }
+        }
+    }
+    saw_reference
+}
+
 #[expect(clippy::struct_field_names)]
 struct ImportInfo<'a> {
     module_name: &'a [&'a str],
@@ -197,6 +357,19 @@ impl<'a> From<&'a FromImport<'_>> for ImportInfo<'a> {
 
 impl<'a> From<&'a Import<'_>> for ImportInfo<'a> {
     fn from(import: &'a Import) -> Self {
+        let module_name = import.module_name();
+        let member_name = import.member_name();
+        let qualified_name = import.qualified_name();
+        Self {
+            module_name,
+            member_name,
+            qualified_name,
+        }
+    }
+}
+
+impl<'a> From<&'a SubmoduleImport<'_>> for ImportInfo<'a> {
+    fn from(import: &'a SubmoduleImport) -> Self {
         let module_name = import.module_name();
         let member_name = import.member_name();
         let qualified_name = import.qualified_name();

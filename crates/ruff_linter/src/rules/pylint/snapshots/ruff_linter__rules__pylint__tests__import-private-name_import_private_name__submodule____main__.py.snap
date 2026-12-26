@@ -115,3 +115,193 @@ PLC2701 Private name import `_other_private_member` from external module `os`
 58 | from os import _private_member
 59 | from os import _exit as os_exit, _other_private_member
    |                                  ^^^^^^^^^^^^^^^^^^^^^
+60 |
+61 | # Errors: unaliased dotted imports of private names (see #30533).
+   |
+
+PLC2701 Private name import `_pytest`
+  --> __main__.py:62:8
+   |
+61 | # Errors: unaliased dotted imports of private names (see #30533).
+62 | import _pytest.outcomes
+   |        ^^^^^^^^^^^^^^^^
+63 | import foo._bar
+64 | import c._d.e
+   |
+
+PLC2701 Private name import `_bar` from external module `foo`
+  --> __main__.py:63:8
+   |
+61 | # Errors: unaliased dotted imports of private names (see #30533).
+62 | import _pytest.outcomes
+63 | import foo._bar
+   |        ^^^^^^^^
+64 | import c._d.e
+65 | import _priv.mod
+   |
+
+PLC2701 Private name import `_d` from external module `c`
+  --> __main__.py:64:8
+   |
+62 | import _pytest.outcomes
+63 | import foo._bar
+64 | import c._d.e
+   |        ^^^^^^
+65 | import _priv.mod
+   |
+
+PLC2701 Private name import `_priv`
+  --> __main__.py:65:8
+   |
+63 | import foo._bar
+64 | import c._d.e
+65 | import _priv.mod
+   |        ^^^^^^^^^
+66 |
+67 | # Non-errors: public dotted imports, dunders, same-package, and `os._exit`.
+   |
+
+PLC2701 Private name import `_pytest`
+  --> __main__.py:87:28
+   |
+86 | # Aliased dotted imports should match the unaliased cases above.
+87 | import _pytest.outcomes as pytest_outcomes
+   |                            ^^^^^^^^^^^^^^^
+88 | import foo._bar as imported_bar
+   |
+
+PLC2701 Private name import `_bar` from external module `foo`
+  --> __main__.py:88:20
+   |
+86 | # Aliased dotted imports should match the unaliased cases above.
+87 | import _pytest.outcomes as pytest_outcomes
+88 | import foo._bar as imported_bar
+   |                    ^^^^^^^^^^^^
+89 |
+90 | # Errors: sibling dotted imports from the same root must all be reported.
+   |
+
+PLC2701 Private name import `_bar` from external module `foo`
+  --> __main__.py:91:8
+   |
+90 | # Errors: sibling dotted imports from the same root must all be reported.
+91 | import foo._bar
+   |        ^^^^^^^^
+92 | import foo.public
+93 | import _pytest.outcomes
+   |
+
+PLC2701 Private name import `_pytest`
+  --> __main__.py:93:8
+   |
+91 | import foo._bar
+92 | import foo.public
+93 | import _pytest.outcomes
+   |        ^^^^^^^^^^^^^^^^
+94 | import _pytest.fixtures
+   |
+
+PLC2701 Private name import `_pytest`
+  --> __main__.py:94:8
+   |
+92 | import foo.public
+93 | import _pytest.outcomes
+94 | import _pytest.fixtures
+   |        ^^^^^^^^^^^^^^^^
+95 |
+96 | # Errors: multi-segment dotted imports.
+   |
+
+PLC2701 Private name import `_baz` from external module `foo.bar`
+  --> __main__.py:97:8
+   |
+96 | # Errors: multi-segment dotted imports.
+97 | import foo.bar._baz
+   |        ^^^^^^^^^^^^
+98 | import _a.b, c._d
+   |
+
+PLC2701 Private name import `_a`
+   --> __main__.py:98:8
+    |
+ 96 | # Errors: multi-segment dotted imports.
+ 97 | import foo.bar._baz
+ 98 | import _a.b, c._d
+    |        ^^^^
+ 99 |
+100 | # Non-error: suppressed with noqa.
+    |
+
+PLC2701 Private name import `_d` from external module `c`
+   --> __main__.py:98:14
+    |
+ 96 | # Errors: multi-segment dotted imports.
+ 97 | import foo.bar._baz
+ 98 | import _a.b, c._d
+    |              ^^^^
+ 99 |
+100 | # Non-error: suppressed with noqa.
+    |
+
+PLC2701 Private name import `_Private` from external module `runtime_shadow`
+   --> __main__.py:114:8
+    |
+113 | # Error: runtime use of a private dotted import after a sibling rebind.
+114 | import runtime_shadow._Private
+    |        ^^^^^^^^^^^^^^^^^^^^^^^
+115 | import runtime_shadow.public
+116 | print(runtime_shadow._Private)
+    |
+
+PLC2701 Private name import `_Private` from external module `assign_shadow`
+   --> __main__.py:127:8
+    |
+125 | # Errors: a non-import rebind does not make an unused private dotted import
+126 | # typing-only, even if the new binding is later used in an annotation.
+127 | import assign_shadow._Private
+    |        ^^^^^^^^^^^^^^^^^^^^^^
+128 | assign_shadow = 1
+129 | assign_shadow_value: assign_shadow._Private
+    |
+
+PLC2701 Private name import `_Private` from external module `class_shadow`
+   --> __main__.py:131:8
+    |
+129 | assign_shadow_value: assign_shadow._Private
+130 |
+131 | import class_shadow._Private
+    |        ^^^^^^^^^^^^^^^^^^^^^
+132 | class class_shadow:
+133 |     pass
+    |
+
+PLC2701 Private name import `_Private` from external module `type_shadow`
+   --> __main__.py:136:8
+    |
+134 | class_shadow_value: class_shadow
+135 |
+136 | import type_shadow._Private
+    |        ^^^^^^^^^^^^^^^^^^^^
+137 | type_shadow = int
+138 | type_shadow_value: type_shadow
+    |
+
+PLC2701 Private name import `_Other` from external module `unused_shadow`
+   --> __main__.py:149:8
+    |
+147 | # Error: a typing use of one private sibling does not exempt an unused sibling.
+148 | import unused_shadow._Private
+149 | import unused_shadow._Other
+    |        ^^^^^^^^^^^^^^^^^^^^
+150 | unused_shadow_value: unused_shadow._Private
+    |
+
+PLC2701 Private name import `_Private` from external module `bare_shadow`
+   --> __main__.py:158:8
+    |
+157 | # Error: a bare runtime reference to the root name uses every sibling.
+158 | import bare_shadow._Private
+    |        ^^^^^^^^^^^^^^^^^^^^
+159 | import bare_shadow.public
+160 | print(bare_shadow)
+    |
