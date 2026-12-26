@@ -5,6 +5,7 @@ use ruff_python_ast::visitor::{Visitor, walk_f_string, walk_t_string};
 use ruff_python_ast::{self as ast, AnyStringFlags, PythonVersion, StringFlags, StringLike};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
+use crate::Locator;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::rules::flake8_quotes;
@@ -275,12 +276,23 @@ fn check_string_or_bytes(
     }
 
     let mut diagnostic = checker.report_diagnostic(AvoidableEscapedQuote, range);
-    let fixed_contents = format!(
+    let opposite_quote = quotes_settings.inline_quotes.opposite().as_char();
+    let mut fixed_contents = format!(
         "{prefix}{quote}{value}{quote}",
         prefix = flags.prefix(),
-        quote = quotes_settings.inline_quotes.opposite().as_char(),
+        quote = opposite_quote,
         value = unescape_string(contents, quotes_settings.inline_quotes.as_char())
     );
+    // Implicit concatenation can glue the rewritten quotes to an adjacent literal.
+    // For example, `''"\""` would become `'''"'`, which Python lexes as the start of a
+    // triple-quoted string. Insert a space so the literals stay separate: `'' '"'`.
+    // A prefix such as `b` or `f` already separates the quotes, so this is only needed
+    // when the rewritten literal starts with the new quote character.
+    // See https://github.com/astral-sh/ruff/issues/12641
+    if flags.prefix().as_str().is_empty() && preceded_by_two_quotes(locator, range, opposite_quote)
+    {
+        fixed_contents.insert(0, ' ');
+    }
     diagnostic.set_fix(Fix::safe_edit(Edit::range_replacement(
         fixed_contents,
         range,
@@ -383,4 +395,13 @@ impl Visitor<'_> for ContainsAnyString {
 /// Return `true` if the haystack contains the quote.
 fn contains_quote(haystack: &str, quote: char) -> bool {
     memchr::memchr(quote as u8, haystack.as_bytes()).is_some()
+}
+
+/// Return `true` if `range` is immediately preceded by two `quote` characters.
+///
+/// Two matching quotes before a rewritten literal can combine with its new opening
+/// quote and be lexed as a triple-quoted string.
+fn preceded_by_two_quotes(locator: &Locator, range: TextRange, quote: char) -> bool {
+    let mut previous_two_chars = locator.up_to(range.start()).chars().rev();
+    previous_two_chars.next() == Some(quote) && previous_two_chars.next() == Some(quote)
 }

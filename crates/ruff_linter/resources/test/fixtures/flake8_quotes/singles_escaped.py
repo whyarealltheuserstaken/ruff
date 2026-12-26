@@ -59,3 +59,19 @@ t"\"normal\" {t"nested"} normal"  # Q003
 t"\"normal\" {t"nested"} 'single quotes'"
 t"\"normal\" {t"\"nested\" {"other"} normal"} 'single quotes'"  # Q003
 t"\"normal\" {t"\"nested\" {"other"} 'single quotes'"} normal"  # Q003
+
+# Adjacent empty strings: rewriting quotes must not form a triple-quoted string.
+# https://github.com/astral-sh/ruff/issues/12641
+adjacent_before = ''"\""
+adjacent_after = "\""''
+adjacent_both = ''"\""''
+adjacent_paren = (''"\"")
+adjacent_raw_before = r''"\""
+adjacent_unicode_before = u''"\""
+adjacent_already_spaced = '' "\""
+adjacent_nonempty_before = 'x'"\""
+adjacent_prefixed = b''b"\""
+adjacent_fstring_before = ''f"\""
+adjacent_fstring = f"\""''
+adjacent_bytes = b"\""b''
+print(''"\""'''''')  # Q003

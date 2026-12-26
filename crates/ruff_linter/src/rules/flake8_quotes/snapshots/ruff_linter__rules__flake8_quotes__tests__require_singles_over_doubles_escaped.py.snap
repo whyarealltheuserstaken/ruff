@@ -387,9 +387,400 @@ Q003 [*] Change outer quotes to avoid escaping inner quotes
 64 | t'\'normal\' {t'\'nested\' {'other'} normal'} "double quotes"'  # Q003
 65 | t'\'normal\' {t'\'nested\' {'other'} "double quotes"'} normal'  # Q00l
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+66 |
+67 | # Adjacent empty strings: rewriting quotes must not form a triple-quoted string.
+   |
 help: Change outer quotes to avoid escaping inner quotes
    |
 64 | t'\'normal\' {t'\'nested\' {'other'} normal'} "double quotes"'  # Q003
    - t'\'normal\' {t'\'nested\' {'other'} "double quotes"'} normal'  # Q00l
 65 + t"'normal' {t'\'nested\' {'other'} "double quotes"'} normal"  # Q00l
+66 |
    |
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:69:19
+   |
+67 | # Adjacent empty strings: rewriting quotes must not form a triple-quoted string.
+68 | # https://github.com/astral-sh/ruff/issues/12641
+69 | adjacent_before = ""'\''
+   |                   ^^
+70 | adjacent_after = '\''""
+71 | adjacent_both = ""'\''""
+   |
+help: Replace double quotes with single quotes
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:69:21
+   |
+67 | # Adjacent empty strings: rewriting quotes must not form a triple-quoted string.
+68 | # https://github.com/astral-sh/ruff/issues/12641
+69 | adjacent_before = ""'\''
+   |                     ^^^^
+70 | adjacent_after = '\''""
+71 | adjacent_both = ""'\''""
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+68 | # https://github.com/astral-sh/ruff/issues/12641
+   - adjacent_before = ""'\''
+69 + adjacent_before = "" "'"
+70 | adjacent_after = '\''""
+   |
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:70:18
+   |
+68 | # https://github.com/astral-sh/ruff/issues/12641
+69 | adjacent_before = ""'\''
+70 | adjacent_after = '\''""
+   |                  ^^^^
+71 | adjacent_both = ""'\''""
+72 | adjacent_paren = (""'\'')
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+69 | adjacent_before = ""'\''
+   - adjacent_after = '\''""
+70 + adjacent_after = "'"""
+71 | adjacent_both = ""'\''""
+   |
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:70:22
+   |
+68 | # https://github.com/astral-sh/ruff/issues/12641
+69 | adjacent_before = ""'\''
+70 | adjacent_after = '\''""
+   |                      ^^
+71 | adjacent_both = ""'\''""
+72 | adjacent_paren = (""'\'')
+   |
+help: Replace double quotes with single quotes
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:71:17
+   |
+69 | adjacent_before = ""'\''
+70 | adjacent_after = '\''""
+71 | adjacent_both = ""'\''""
+   |                 ^^
+72 | adjacent_paren = (""'\'')
+73 | adjacent_raw_before = r""'\''
+   |
+help: Replace double quotes with single quotes
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:71:19
+   |
+69 | adjacent_before = ""'\''
+70 | adjacent_after = '\''""
+71 | adjacent_both = ""'\''""
+   |                   ^^^^
+72 | adjacent_paren = (""'\'')
+73 | adjacent_raw_before = r""'\''
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+70 | adjacent_after = '\''""
+   - adjacent_both = ""'\''""
+71 + adjacent_both = "" "'"""
+72 | adjacent_paren = (""'\'')
+   |
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:71:23
+   |
+69 | adjacent_before = ""'\''
+70 | adjacent_after = '\''""
+71 | adjacent_both = ""'\''""
+   |                       ^^
+72 | adjacent_paren = (""'\'')
+73 | adjacent_raw_before = r""'\''
+   |
+help: Replace double quotes with single quotes
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:72:19
+   |
+70 | adjacent_after = '\''""
+71 | adjacent_both = ""'\''""
+72 | adjacent_paren = (""'\'')
+   |                   ^^
+73 | adjacent_raw_before = r""'\''
+74 | adjacent_unicode_before = u""'\''
+   |
+help: Replace double quotes with single quotes
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:72:21
+   |
+70 | adjacent_after = '\''""
+71 | adjacent_both = ""'\''""
+72 | adjacent_paren = (""'\'')
+   |                     ^^^^
+73 | adjacent_raw_before = r""'\''
+74 | adjacent_unicode_before = u""'\''
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+71 | adjacent_both = ""'\''""
+   - adjacent_paren = (""'\'')
+72 + adjacent_paren = ("" "'")
+73 | adjacent_raw_before = r""'\''
+   |
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:73:23
+   |
+71 | adjacent_both = ""'\''""
+72 | adjacent_paren = (""'\'')
+73 | adjacent_raw_before = r""'\''
+   |                       ^^^
+74 | adjacent_unicode_before = u""'\''
+75 | adjacent_already_spaced = "" '\''
+   |
+help: Replace double quotes with single quotes
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:73:26
+   |
+71 | adjacent_both = ""'\''""
+72 | adjacent_paren = (""'\'')
+73 | adjacent_raw_before = r""'\''
+   |                          ^^^^
+74 | adjacent_unicode_before = u""'\''
+75 | adjacent_already_spaced = "" '\''
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+72 | adjacent_paren = (""'\'')
+   - adjacent_raw_before = r""'\''
+73 + adjacent_raw_before = r"" "'"
+74 | adjacent_unicode_before = u""'\''
+   |
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:74:27
+   |
+72 | adjacent_paren = (""'\'')
+73 | adjacent_raw_before = r""'\''
+74 | adjacent_unicode_before = u""'\''
+   |                           ^^^
+75 | adjacent_already_spaced = "" '\''
+76 | adjacent_nonempty_before = "x"'\''
+   |
+help: Replace double quotes with single quotes
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:74:30
+   |
+72 | adjacent_paren = (""'\'')
+73 | adjacent_raw_before = r""'\''
+74 | adjacent_unicode_before = u""'\''
+   |                              ^^^^
+75 | adjacent_already_spaced = "" '\''
+76 | adjacent_nonempty_before = "x"'\''
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+73 | adjacent_raw_before = r""'\''
+   - adjacent_unicode_before = u""'\''
+74 + adjacent_unicode_before = u"" "'"
+75 | adjacent_already_spaced = "" '\''
+   |
+
+Q000 [*] Double quotes found but single quotes preferred
+  --> doubles_escaped.py:75:27
+   |
+73 | adjacent_raw_before = r""'\''
+74 | adjacent_unicode_before = u""'\''
+75 | adjacent_already_spaced = "" '\''
+   |                           ^^
+76 | adjacent_nonempty_before = "x"'\''
+77 | adjacent_prefixed = b""b'\''
+   |
+help: Replace double quotes with single quotes
+   |
+74 | adjacent_unicode_before = u""'\''
+   - adjacent_already_spaced = "" '\''
+75 + adjacent_already_spaced = '' '\''
+76 | adjacent_nonempty_before = "x"'\''
+   |
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:75:30
+   |
+73 | adjacent_raw_before = r""'\''
+74 | adjacent_unicode_before = u""'\''
+75 | adjacent_already_spaced = "" '\''
+   |                              ^^^^
+76 | adjacent_nonempty_before = "x"'\''
+77 | adjacent_prefixed = b""b'\''
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+74 | adjacent_unicode_before = u""'\''
+   - adjacent_already_spaced = "" '\''
+75 + adjacent_already_spaced = "" "'"
+76 | adjacent_nonempty_before = "x"'\''
+   |
+
+Q000 [*] Double quotes found but single quotes preferred
+  --> doubles_escaped.py:76:28
+   |
+74 | adjacent_unicode_before = u""'\''
+75 | adjacent_already_spaced = "" '\''
+76 | adjacent_nonempty_before = "x"'\''
+   |                            ^^^
+77 | adjacent_prefixed = b""b'\''
+78 | adjacent_fstring_before = ""f'\''
+   |
+help: Replace double quotes with single quotes
+   |
+75 | adjacent_already_spaced = "" '\''
+   - adjacent_nonempty_before = "x"'\''
+76 + adjacent_nonempty_before = 'x''\''
+77 | adjacent_prefixed = b""b'\''
+   |
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:76:31
+   |
+74 | adjacent_unicode_before = u""'\''
+75 | adjacent_already_spaced = "" '\''
+76 | adjacent_nonempty_before = "x"'\''
+   |                               ^^^^
+77 | adjacent_prefixed = b""b'\''
+78 | adjacent_fstring_before = ""f'\''
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+75 | adjacent_already_spaced = "" '\''
+   - adjacent_nonempty_before = "x"'\''
+76 + adjacent_nonempty_before = "x""'"
+77 | adjacent_prefixed = b""b'\''
+   |
+
+Q000 [*] Double quotes found but single quotes preferred
+  --> doubles_escaped.py:77:21
+   |
+75 | adjacent_already_spaced = "" '\''
+76 | adjacent_nonempty_before = "x"'\''
+77 | adjacent_prefixed = b""b'\''
+   |                     ^^^
+78 | adjacent_fstring_before = ""f'\''
+79 | adjacent_fstring = f'\''""
+   |
+help: Replace double quotes with single quotes
+   |
+76 | adjacent_nonempty_before = "x"'\''
+   - adjacent_prefixed = b""b'\''
+77 + adjacent_prefixed = b''b'\''
+78 | adjacent_fstring_before = ""f'\''
+   |
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:77:24
+   |
+75 | adjacent_already_spaced = "" '\''
+76 | adjacent_nonempty_before = "x"'\''
+77 | adjacent_prefixed = b""b'\''
+   |                        ^^^^^
+78 | adjacent_fstring_before = ""f'\''
+79 | adjacent_fstring = f'\''""
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+76 | adjacent_nonempty_before = "x"'\''
+   - adjacent_prefixed = b""b'\''
+77 + adjacent_prefixed = b""b"'"
+78 | adjacent_fstring_before = ""f'\''
+   |
+
+Q000 [*] Double quotes found but single quotes preferred
+  --> doubles_escaped.py:78:27
+   |
+76 | adjacent_nonempty_before = "x"'\''
+77 | adjacent_prefixed = b""b'\''
+78 | adjacent_fstring_before = ""f'\''
+   |                           ^^
+79 | adjacent_fstring = f'\''""
+80 | adjacent_bytes = b'\''b""
+   |
+help: Replace double quotes with single quotes
+   |
+77 | adjacent_prefixed = b""b'\''
+   - adjacent_fstring_before = ""f'\''
+78 + adjacent_fstring_before = ''f'\''
+79 | adjacent_fstring = f'\''""
+   |
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:78:29
+   |
+76 | adjacent_nonempty_before = "x"'\''
+77 | adjacent_prefixed = b""b'\''
+78 | adjacent_fstring_before = ""f'\''
+   |                             ^^^^^
+79 | adjacent_fstring = f'\''""
+80 | adjacent_bytes = b'\''b""
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+77 | adjacent_prefixed = b""b'\''
+   - adjacent_fstring_before = ""f'\''
+78 + adjacent_fstring_before = ""f"'"
+79 | adjacent_fstring = f'\''""
+   |
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:79:20
+   |
+77 | adjacent_prefixed = b""b'\''
+78 | adjacent_fstring_before = ""f'\''
+79 | adjacent_fstring = f'\''""
+   |                    ^^^^^
+80 | adjacent_bytes = b'\''b""
+   |
+help: Change outer quotes to avoid escaping inner quotes
+   |
+78 | adjacent_fstring_before = ""f'\''
+   - adjacent_fstring = f'\''""
+79 + adjacent_fstring = f"'"""
+80 | adjacent_bytes = b'\''b""
+   |
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:79:25
+   |
+77 | adjacent_prefixed = b""b'\''
+78 | adjacent_fstring_before = ""f'\''
+79 | adjacent_fstring = f'\''""
+   |                         ^^
+80 | adjacent_bytes = b'\''b""
+   |
+help: Replace double quotes with single quotes
+
+Q003 [*] Change outer quotes to avoid escaping inner quotes
+  --> doubles_escaped.py:80:18
+   |
+78 | adjacent_fstring_before = ""f'\''
+79 | adjacent_fstring = f'\''""
+80 | adjacent_bytes = b'\''b""
+   |                  ^^^^^
+help: Change outer quotes to avoid escaping inner quotes
+   |
+79 | adjacent_fstring = f'\''""
+   - adjacent_bytes = b'\''b""
+80 + adjacent_bytes = b"'"b""
+   |
+
+Q000 Double quotes found but single quotes preferred
+  --> doubles_escaped.py:80:23
+   |
+78 | adjacent_fstring_before = ""f'\''
+79 | adjacent_fstring = f'\''""
+80 | adjacent_bytes = b'\''b""
+   |                       ^^^
+help: Replace double quotes with single quotes
