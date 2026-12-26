@@ -32,7 +32,9 @@ use smallvec::SmallVec;
 use ruff_db::diagnostic::{Annotation, Diagnostic, DiagnosticTag, IntoDiagnosticMessage, Span};
 use ruff_diagnostics::{Applicability, Fix, IsolationLevel};
 use ruff_notebook::{CellOffsets, NotebookIndex};
-use ruff_python_ast::helpers::{collect_import_from_member, is_docstring_stmt, to_module_path};
+use ruff_python_ast::helpers::{
+    collect_import_from_member, is_docstring_stmt, to_module_path, to_module_path_from_src,
+};
 use ruff_python_ast::identifier::Identifier;
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::str::Quote;
@@ -3491,9 +3493,16 @@ pub(crate) fn check_ast(
     target_version: TargetVersion,
     context: &LintContext,
 ) -> Vec<SemanticSyntaxError> {
+    // Prefer the detected package root so regular packages keep their existing
+    // module paths. If the file is not inside a package with `__init__.py` (or a
+    // configured namespace package), fall back to the path relative to `src`.
+    // Implicit namespace packages still need a module path so relative imports
+    // can be resolved to the absolute names used by settings such as
+    // `extend-immutable-calls`.
     let module_path = package
         .map(PackageRoot::path)
-        .and_then(|package| to_module_path(package, path));
+        .and_then(|package| to_module_path(package, path))
+        .or_else(|| to_module_path_from_src(&settings.src, path));
     let module = Module {
         kind: if path.ends_with("__init__.py") {
             ModuleKind::Package

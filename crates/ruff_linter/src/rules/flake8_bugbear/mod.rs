@@ -15,7 +15,7 @@ mod tests {
     use crate::registry::Rule;
 
     use crate::settings::LinterSettings;
-    use crate::test::{test_path, test_snippet};
+    use crate::test::{test_path, test_resource_path, test_snippet};
 
     use ruff_python_ast::PythonVersion;
 
@@ -81,6 +81,70 @@ mod tests {
             &LinterSettings::for_rule(rule_code).with_target_version(target_version),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
+        Ok(())
+    }
+
+    #[test]
+    fn extend_immutable_calls_relative_imports() -> Result<()> {
+        let fixture_root = test_resource_path("fixtures/flake8_bugbear/extend_immutable_calls");
+
+        let mut settings = LinterSettings::for_rules([
+            Rule::FunctionCallInParameterDefault,
+            Rule::FunctionCallInDataclassFieldDefault,
+        ]);
+        settings.flake8_bugbear.extend_immutable_calls =
+            vec!["package.custom_field.custom_field".to_string()];
+
+        // A regular package still resolves `from ..` in a sub-package that has no `__init__.py`.
+        settings.src = vec![fixture_root.join("with_init")];
+        for path in [
+            "extend_immutable_calls/with_init/package/works.py",
+            "extend_immutable_calls/with_init/package/sub_package/does_not_work.py",
+        ] {
+            let diagnostics =
+                test_path(Path::new("flake8_bugbear").join(path).as_path(), &settings)?;
+            assert!(
+                diagnostics.is_empty(),
+                "expected no diagnostics for {path}, got {diagnostics:?}"
+            );
+        }
+
+        // Implicit namespace packages resolve relative imports from the source root.
+        settings.src = vec![fixture_root.join("namespace")];
+        for path in [
+            "extend_immutable_calls/namespace/package/works.py",
+            "extend_immutable_calls/namespace/package/sub_package/does_not_work.py",
+        ] {
+            let diagnostics =
+                test_path(Path::new("flake8_bugbear").join(path).as_path(), &settings)?;
+            assert!(
+                diagnostics.is_empty(),
+                "expected no diagnostics for {path}, got {diagnostics:?}"
+            );
+        }
+
+        let other = test_path(
+            Path::new(
+                "flake8_bugbear/extend_immutable_calls/namespace/package/sub_package/other.py",
+            ),
+            &settings,
+        )?;
+        assert_eq!(other.len(), 1);
+
+        // `src` layout: module paths are relative to the configured source root.
+        settings.src = vec![fixture_root.join("src_layout/src")];
+        for path in [
+            "extend_immutable_calls/src_layout/src/package/works.py",
+            "extend_immutable_calls/src_layout/src/package/sub_package/does_not_work.py",
+        ] {
+            let diagnostics =
+                test_path(Path::new("flake8_bugbear").join(path).as_path(), &settings)?;
+            assert!(
+                diagnostics.is_empty(),
+                "expected no diagnostics for {path}, got {diagnostics:?}"
+            );
+        }
+
         Ok(())
     }
 

@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
@@ -984,6 +984,40 @@ pub fn to_module_path(package: &Path, path: &Path) -> Option<Vec<String>> {
         .collect::<Option<Vec<String>>>()
 }
 
+/// Infer a module path from `path` relative to the closest source root.
+///
+/// This is used when `path` is not inside a detected package, such as an implicit
+/// namespace package without `__init__.py`. The returned path is the dotted module
+/// name Python would use when the source root is on `sys.path`.
+///
+/// Files that live directly in a source root are treated as top-level modules and
+/// return `None`, because relative imports are not valid for those modules.
+///
+/// For example, if `src` is `project/src` and `path` is
+/// `project/src/package/sub/mod.py`, the module path is
+/// `["package", "sub", "mod"]`.
+pub fn to_module_path_from_src(src: &[PathBuf], path: &Path) -> Option<Vec<String>> {
+    let parent = path.parent()?;
+    let src_root = src
+        .iter()
+        .filter(|root| path.starts_with(root))
+        .max_by_key(|root| root.components().count())?;
+
+    // A module imported from the source root itself has no package, so relative
+    // imports cannot be resolved against a parent package.
+    if parent == src_root.as_path() {
+        return None;
+    }
+
+    path.strip_prefix(src_root)
+        .ok()?
+        .iter()
+        .map(Path::new)
+        .map(Path::file_stem)
+        .map(|stem| stem.and_then(|stem| stem.to_os_string().into_string().ok()))
+        .collect()
+}
+
 /// Format the call path for a relative import.
 ///
 /// # Examples
@@ -1803,11 +1837,14 @@ pub fn is_dotted_name(expr: &ast::Expr) -> bool {
 mod tests {
     use std::borrow::Cow;
     use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
     use std::vec;
 
     use ruff_text_size::TextRange;
 
-    use crate::helpers::{any_over_stmt, any_over_type_param, resolve_imported_module_path};
+    use crate::helpers::{
+        any_over_stmt, any_over_type_param, resolve_imported_module_path, to_module_path_from_src,
+    };
     use crate::{
         AtomicNodeIndex, Expr, ExprContext, ExprName, ExprNumberLiteral, Identifier, Int, Number,
         Stmt, StmtTypeAlias, TypeParam, TypeParamKind, TypeParams,
@@ -1843,6 +1880,41 @@ mod tests {
         );
         assert_eq!(
             resolve_imported_module_path(2, Some("foo"), Some(&["bar".to_string()])),
+            None
+        );
+    }
+
+    #[test]
+    fn module_path_from_src() {
+        let src = [PathBuf::from("/project"), PathBuf::from("/project/src")];
+
+        // Nested modules are named relative to the closest matching source root.
+        assert_eq!(
+            to_module_path_from_src(&src, Path::new("/project/src/package/sub/mod.py")),
+            Some(vec![
+                "package".to_string(),
+                "sub".to_string(),
+                "mod".to_string()
+            ])
+        );
+        assert_eq!(
+            to_module_path_from_src(&src, Path::new("/project/package/works.py")),
+            Some(vec!["package".to_string(), "works".to_string()])
+        );
+
+        // Top-level modules next to a source root cannot use relative imports.
+        assert_eq!(
+            to_module_path_from_src(&src, Path::new("/project/src/manage.py")),
+            None
+        );
+        assert_eq!(
+            to_module_path_from_src(&src, Path::new("/project/setup.py")),
+            None
+        );
+
+        // Paths outside every source root have no inferred module path.
+        assert_eq!(
+            to_module_path_from_src(&src, Path::new("/elsewhere/package/mod.py")),
             None
         );
     }
