@@ -147,3 +147,25 @@ field53: typing.Literal[f"{x:.2f}"] | typing.Literal[f"{x:.3f}"]  # OK (differen
 field54: typing.Literal[f"{x}"] | typing.Literal[f"{x}"]  # Error (true duplicate)
 field55: typing.Literal[f"{x =}"] | typing.Literal[f"{x=}"]  # OK (different debug text due to spaces)
 field56: typing.Literal[f"{0x0=}"] | typing.Literal[f"{0o0=}"]  # OK (different source text: "0x0" vs "0o0")
+
+# Regression test for https://github.com/astral-sh/ruff/issues/25164
+# t-string interpolations keep the original expression text at runtime.
+field57: typing.Literal[t"{a}"] | typing.Literal[t"{b}"]  # OK (distinct interpolations)
+field58: typing.Literal[t"{a}"] | typing.Literal[t"{a}"]  # Error (true duplicate)
+field59: typing.Literal[t"{00}"] | typing.Literal[t"{000}"]  # OK (expression text "00" vs "000")
+field60: typing.Literal[t"{ 0}"] | typing.Literal[t"{0}"]  # OK (expression text includes whitespace)
+field61: typing.Literal[t"{a!r}"] | typing.Literal[t"{a!s}"]  # OK (different conversions)
+field62: typing.Literal[t"{a:.2f}"] | typing.Literal[t"{a:.3f}"]  # OK (different format specs)
+field63: typing.Literal[t"{a}"] | typing.Literal[t"{a!r}"]  # OK (conversion vs no conversion)
+field64: typing.Literal[t"{a}" t""] | typing.Literal[t"{a}"]  # Error (concatenated t-string equals t"{a}")
+field65: typing.Literal[t"{a}" t"b"] | typing.Literal[t"{a}b"]  # Error (implicit concatenation)
+field66: typing.Literal[f"{a}"] | typing.Literal[t"{a}"]  # OK (f-string vs t-string)
+field67: typing.Literal[f"{00}"] | typing.Literal[f"{000}"]  # Error (f-strings compare evaluated values)
+field68: typing.Literal[t"{0x0=}"] | typing.Literal[t"{0x0=}"]  # Error (true duplicate; fix must keep 0x0)
+field69: typing.Literal[t"{00}"] | typing.Literal[t"{00}"]  # Error (true duplicate; fix must keep 00)
+field70: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{000}"]  # OK
+field71: typing.Union[typing.Literal[t"{a}"], typing.Literal[t"{a}"]]  # Error
+field72: typing.Literal[t"{a !r}"] | typing.Literal[t"{a!r}"]  # OK (expression text includes space before conversion)
+field73: typing.Literal[t"{a=}"] | typing.Literal[t"{a}"]  # OK (debug specifier vs no debug specifier)
+field74: typing.Literal[t"{a:{00}}"] | typing.Literal[t"{a:{000}}"]  # Error (format-spec interpolations evaluate to the same string)
+field75: typing.Literal[t"{a=}"] | typing.Literal[t"{a=}"]  # Error (true duplicate)

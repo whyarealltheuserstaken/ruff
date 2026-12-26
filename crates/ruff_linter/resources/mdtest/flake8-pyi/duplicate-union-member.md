@@ -885,3 +885,138 @@ help: Remove duplicate union member `complex`
 13 + field49: None | complex
    |
 ```
+
+## T-string interpolations
+
+T-string interpolations keep the original expression text at runtime, so two interpolations
+are duplicates only when that text matches. Conversion flags are compared separately.
+Format specifiers are compared by evaluated value: nested replacement fields such as
+`{00}` and `{000}` in `t"{a:{00}}"` are interpolated eagerly, so both templates use
+`format_spec='0'`. Implicitly concatenated t-strings are the same member when they
+produce the same template. An f-string and a t-string are never the same member, and
+f-strings still compare by evaluated value.
+
+```pyi
+from typing import Annotated, Literal, Union
+```
+
+```pyi
+field_t1: Literal[t"{a}"] | Literal[t"{b}"]
+field_t2: Literal[t"{00}"] | Literal[t"{000}"]
+field_t3: Literal[t"{ 0}"] | Literal[t"{0}"]
+field_t4: Literal[t"{a!r}"] | Literal[t"{a!s}"]
+field_t5: Literal[t"{a:.2f}"] | Literal[t"{a:.3f}"]
+field_t6: Literal[t"{a}"] | Literal[t"{a!r}"]
+field_t7: Literal[f"{a}"] | Literal[t"{a}"]
+field_t8: Annotated[int, t"{00}"] | Annotated[int, t"{000}"]
+```
+
+```pyi
+# snapshot: duplicate-union-member
+field_t9: Literal[t"{a}"] | Literal[t"{a}"]  # PYI016: Duplicate union member `Literal[t"{a}"]`
+```
+
+```snapshot
+error[PYI016]: Duplicate union member `Literal[t"{a}"]`
+  --> src/mdtest_snippet.pyi:11:29
+   |
+11 | field_t9: Literal[t"{a}"] | Literal[t"{a}"]  # PYI016: Duplicate union member `Literal[t"{a}"]`
+   |                             ^^^^^^^^^^^^^^^
+help: Remove duplicate union member `Literal[t"{a}"]`
+   |
+10 | # snapshot: duplicate-union-member
+   - field_t9: Literal[t"{a}"] | Literal[t"{a}"]  # PYI016: Duplicate union member `Literal[t"{a}"]`
+11 + field_t9: Literal[t"{a}"]  # PYI016: Duplicate union member `Literal[t"{a}"]`
+12 | # error: [duplicate-union-member]
+   |
+```
+
+```pyi
+# error: [duplicate-union-member]
+field_t10: Literal[t"{a}" t""] | Literal[t"{a}"]  # PYI016: Duplicate union member `Literal[t"{a}"]`
+```
+
+```pyi
+# error: [duplicate-union-member]
+field_t11: Literal[t"{a}" t"b"] | Literal[t"{a}b"]  # PYI016: Duplicate union member `Literal[t"{a}b"]`
+```
+
+```pyi
+# snapshot: duplicate-union-member
+field_t12: Literal[t"{00}"] | Literal[t"{00}"]  # PYI016: Duplicate union member `Literal[t"{00}"]`
+```
+
+```snapshot
+error[PYI016]: Duplicate union member `Literal[t"{00}"]`
+  --> src/mdtest_snippet.pyi:17:31
+   |
+17 | field_t12: Literal[t"{00}"] | Literal[t"{00}"]  # PYI016: Duplicate union member `Literal[t"{00}"]`
+   |                               ^^^^^^^^^^^^^^^^
+help: Remove duplicate union member `Literal[t"{00}"]`
+   |
+16 | # snapshot: duplicate-union-member
+   - field_t12: Literal[t"{00}"] | Literal[t"{00}"]  # PYI016: Duplicate union member `Literal[t"{00}"]`
+17 + field_t12: Literal[t"{00}"]  # PYI016: Duplicate union member `Literal[t"{00}"]`
+18 | # snapshot: duplicate-union-member
+   |
+```
+
+```pyi
+# snapshot: duplicate-union-member
+field_t13: Literal[t"{0x0=}"] | Literal[t"{0x0=}"]  # PYI016: Duplicate union member `Literal[t"{0x0=}"]`
+```
+
+```snapshot
+error[PYI016]: Duplicate union member `Literal[t"{0x0=}"]`
+  --> src/mdtest_snippet.pyi:19:33
+   |
+19 | field_t13: Literal[t"{0x0=}"] | Literal[t"{0x0=}"]  # PYI016: Duplicate union member `Literal[t"{0x0=}"]`
+   |                                 ^^^^^^^^^^^^^^^^^^
+help: Remove duplicate union member `Literal[t"{0x0=}"]`
+   |
+18 | # snapshot: duplicate-union-member
+   - field_t13: Literal[t"{0x0=}"] | Literal[t"{0x0=}"]  # PYI016: Duplicate union member `Literal[t"{0x0=}"]`
+19 + field_t13: Literal[t"{0x0=}"]  # PYI016: Duplicate union member `Literal[t"{0x0=}"]`
+20 | # error: [duplicate-union-member]
+   |
+```
+
+```pyi
+# error: [duplicate-union-member]
+field_t14: Union[Literal[t"{a}"], Literal[t"{a}"]]  # PYI016: Duplicate union member `Literal[t"{a}"]`
+```
+
+```pyi
+# error: [duplicate-union-member]
+field_t15: Literal[f"{00}"] | Literal[f"{000}"]  # PYI016: Duplicate union member `Literal[f"{0}"]`
+```
+
+```pyi
+field_t16: Literal[t"{a !r}"] | Literal[t"{a!r}"]
+field_t17: Literal[t"{a=}"] | Literal[t"{a}"]
+```
+
+```pyi
+# snapshot: duplicate-union-member
+field_t18: Literal[t"{a:{00}}"] | Literal[t"{a:{000}}"]  # PYI016: Duplicate union member `Literal[t"{a:{000}}"]`
+```
+
+```snapshot
+error[PYI016]: Duplicate union member `Literal[t"{a:{000}}"]`
+  --> src/mdtest_snippet.pyi:27:35
+   |
+27 | field_t18: Literal[t"{a:{00}}"] | Literal[t"{a:{000}}"]  # PYI016: Duplicate union member `Literal[t"{a:{000}}"]`
+   |                                   ^^^^^^^^^^^^^^^^^^^^^
+help: Remove duplicate union member `Literal[t"{a:{000}}"]`
+   |
+26 | # snapshot: duplicate-union-member
+   - field_t18: Literal[t"{a:{00}}"] | Literal[t"{a:{000}}"]  # PYI016: Duplicate union member `Literal[t"{a:{000}}"]`
+27 + field_t18: Literal[t"{a:{00}}"]  # PYI016: Duplicate union member `Literal[t"{a:{000}}"]`
+28 | # error: [duplicate-union-member]
+   |
+```
+
+```pyi
+# error: [duplicate-union-member]
+field_t19: Literal[t"{a=}"] | Literal[t"{a=}"]  # PYI016: Duplicate union member `Literal[t"{a=}"]`
+```

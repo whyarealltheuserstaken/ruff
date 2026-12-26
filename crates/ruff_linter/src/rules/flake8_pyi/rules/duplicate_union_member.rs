@@ -3,12 +3,16 @@ use std::collections::HashSet;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::comparable::ComparableExpr;
-use ruff_python_ast::{AtomicNodeIndex, Expr, ExprBinOp, ExprNoneLiteral, Operator, PythonVersion};
+use ruff_python_ast::helpers::any_over_expr;
+use ruff_python_ast::{
+    self as ast, AtomicNodeIndex, Expr, ExprBinOp, ExprNoneLiteral, InterpolatedStringElement,
+    Operator, PythonVersion,
+};
 use ruff_python_semantic::analyze::typing::traverse_union_and_optional;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::generate_union_fix;
-use crate::checkers::ast::Checker;
+use crate::checkers::ast::{Checker, TypingImporter};
 use crate::codes::Category;
 use crate::{Applicability, Edit, Fix, FixAvailability, Violation};
 
@@ -60,7 +64,7 @@ impl Violation for DuplicateUnionMember {
 
 /// PYI016
 pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
-    let mut seen_nodes: HashSet<ComparableExpr<'_>, _> = FxHashSet::default();
+    let mut seen_nodes: HashSet<DuplicateUnionMemberKey<'_>, _> = FxHashSet::default();
     let mut unique_nodes: Vec<&Expr> = Vec::new();
     let mut diagnostics = Vec::new();
 
@@ -81,12 +85,12 @@ pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
         };
 
         // If we've already seen this union member, raise a violation.
-        if seen_nodes.insert(virtual_expr.into()) {
+        if seen_nodes.insert(DuplicateUnionMemberKey::new(checker, virtual_expr)) {
             unique_nodes.push(virtual_expr);
         } else {
             diagnostics.push(checker.report_diagnostic(
                 DuplicateUnionMember {
-                    duplicate_name: checker.generator().expr(virtual_expr),
+                    duplicate_name: union_member_display(checker, virtual_expr),
                 },
                 // Use the real expression's range for diagnostics.
                 expr.range(),
@@ -115,11 +119,20 @@ pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
         Applicability::Safe
     };
 
+    // Regenerating a t-string from the AST can rewrite interpolation source text
+    // (`t"{00}"` becomes `t"{0}"`), which changes `Interpolation.expression` at runtime.
+    let preserve_source = unique_nodes.iter().any(|node| contains_tstring(node));
+
     // Generate the flattened fix once.
     let fix = if let &[edit_expr] = unique_nodes.as_slice() {
         // Generate a [`Fix`] for a single type expression, e.g. `int`.
+        let replacement = if preserve_source {
+            union_member_source(checker, edit_expr)
+        } else {
+            checker.generator().expr(edit_expr)
+        };
         Some(Fix::applicable_edit(
-            Edit::range_replacement(checker.generator().expr(edit_expr), expr.range()),
+            Edit::range_replacement(replacement, expr.range()),
             applicability,
         ))
     } else {
@@ -130,6 +143,7 @@ pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
                 unique_nodes,
                 expr,
                 applicability,
+                preserve_source,
             )),
             UnionKind::TypingUnion => {
                 // Request `typing.Union`
@@ -137,14 +151,25 @@ pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
                 else {
                     return;
                 };
-                generate_union_fix(
-                    checker.generator(),
-                    &importer,
-                    unique_nodes,
-                    expr,
-                    applicability,
-                )
-                .ok()
+                if preserve_source {
+                    generate_source_preserving_union_fix(
+                        checker,
+                        &importer,
+                        &unique_nodes,
+                        expr,
+                        applicability,
+                    )
+                    .ok()
+                } else {
+                    generate_union_fix(
+                        checker.generator(),
+                        &importer,
+                        unique_nodes,
+                        expr,
+                        applicability,
+                    )
+                    .ok()
+                }
             }
         }
     };
@@ -152,6 +177,29 @@ pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
     if let Some(fix) = fix {
         for diagnostic in &mut diagnostics {
             diagnostic.set_fix(fix.clone());
+        }
+    }
+}
+
+/// Deduplication key for a union member.
+///
+/// [`ComparableExpr`] ignores trivia and compares parsed values, so `t"{00}"` and
+/// `t"{000}"` look identical. T-string interpolations keep the original expression
+/// text at runtime, so this key also records that source text.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct DuplicateUnionMemberKey<'a> {
+    expr: ComparableExpr<'a>,
+    tstring_interpolations: Vec<String>,
+}
+
+impl<'a> DuplicateUnionMemberKey<'a> {
+    fn new(checker: &Checker, expr: &'a Expr) -> Self {
+        Self {
+            expr: expr.into(),
+            tstring_interpolations: tstring_interpolation_expressions(
+                expr,
+                checker.locator().contents(),
+            ),
         }
     }
 }
@@ -170,30 +218,70 @@ fn generate_pep604_fix(
     nodes: Vec<&Expr>,
     annotation: &Expr,
     applicability: Applicability,
+    preserve_source: bool,
 ) -> Fix {
     debug_assert!(nodes.len() >= 2, "At least two nodes required");
 
-    let new_expr = nodes
-        .into_iter()
-        .fold(None, |acc: Option<Expr>, right: &Expr| {
-            if let Some(left) = acc {
-                Some(Expr::BinOp(ExprBinOp {
-                    left: Box::new(left),
-                    op: Operator::BitOr,
-                    right: Box::new(right.clone()),
-                    range: TextRange::default(),
-                    node_index: ruff_python_ast::AtomicNodeIndex::NONE,
-                }))
-            } else {
-                Some(right.clone())
+    let replacement = if preserve_source {
+        let mut replacement = String::new();
+        for (index, node) in nodes.iter().enumerate() {
+            if index > 0 {
+                replacement.push_str(" | ");
             }
-        })
-        .unwrap();
+            replacement.push_str(&union_member_source(checker, node));
+        }
+        replacement
+    } else {
+        let new_expr = nodes
+            .into_iter()
+            .fold(None, |acc: Option<Expr>, right: &Expr| {
+                if let Some(left) = acc {
+                    Some(Expr::BinOp(ExprBinOp {
+                        left: Box::new(left),
+                        op: Operator::BitOr,
+                        right: Box::new(right.clone()),
+                        range: TextRange::default(),
+                        node_index: ruff_python_ast::AtomicNodeIndex::NONE,
+                    }))
+                } else {
+                    Some(right.clone())
+                }
+            })
+            .unwrap();
+        checker.generator().expr(&new_expr)
+    };
 
     Fix::applicable_edit(
-        Edit::range_replacement(checker.generator().expr(&new_expr), annotation.range()),
+        Edit::range_replacement(replacement, annotation.range()),
         applicability,
     )
+}
+
+/// Generate a [`Fix`] that rebuilds `typing.Union[...]` from the original member source.
+fn generate_source_preserving_union_fix(
+    checker: &Checker,
+    importer: &TypingImporter,
+    nodes: &[&Expr],
+    annotation: &Expr,
+    applicability: Applicability,
+) -> anyhow::Result<Fix> {
+    debug_assert!(nodes.len() >= 2, "At least two nodes required");
+
+    let (import_edit, binding) = importer.import(annotation.start())?;
+    let mut replacement = format!("{binding}[");
+    for (index, node) in nodes.iter().enumerate() {
+        if index > 0 {
+            replacement.push_str(", ");
+        }
+        replacement.push_str(&union_member_source(checker, node));
+    }
+    replacement.push(']');
+
+    Ok(Fix::applicable_edits(
+        Edit::range_replacement(replacement, annotation.range()),
+        [import_edit],
+        applicability,
+    ))
 }
 
 static VIRTUAL_NONE_LITERAL: Expr = Expr::NoneLiteral(ExprNoneLiteral {
@@ -203,4 +291,91 @@ static VIRTUAL_NONE_LITERAL: Expr = Expr::NoneLiteral(ExprNoneLiteral {
 
 fn is_optional_type(checker: &Checker, expr: &Expr) -> bool {
     checker.semantic().match_typing_expr(expr, "Optional")
+}
+
+fn contains_tstring(expr: &Expr) -> bool {
+    any_over_expr(expr, Expr::is_t_string_expr)
+}
+
+fn union_member_display(checker: &Checker, expr: &Expr) -> String {
+    if contains_tstring(expr) {
+        union_member_source(checker, expr)
+    } else {
+        checker.generator().expr(expr)
+    }
+}
+
+fn union_member_source(checker: &Checker, expr: &Expr) -> String {
+    // The virtual `None` inserted for `Optional` has an empty range.
+    if expr.range().is_empty() {
+        "None".to_string()
+    } else {
+        checker.locator().slice(expr).to_string()
+    }
+}
+
+/// Collect t-string interpolation expression text in source order.
+///
+/// Nested t-strings inside interpolation expressions, including those that appear
+/// in a format specifier, are visited by [`any_over_expr`]. Format-specifier
+/// interpolations themselves are not recorded: [PEP 750] evaluates them eagerly,
+/// so `t"{x:{00}}"` and `t"{x:{000}}"` both produce `format_spec='0'`.
+///
+/// [PEP 750]: https://peps.python.org/pep-0750/
+fn tstring_interpolation_expressions(expr: &Expr, source: &str) -> Vec<String> {
+    let mut expressions = Vec::new();
+    any_over_expr(expr, |expr| {
+        if let Expr::TString(tstring) = expr {
+            for element in tstring.value.elements() {
+                if let InterpolatedStringElement::Interpolation(interpolation) = element {
+                    expressions.push(tstring_interpolation_expression(interpolation, source));
+                }
+            }
+        }
+        false
+    });
+    expressions
+}
+
+/// Return the interpolation `expression` text as defined by
+/// [`string.templatelib.Interpolation.expression`](https://docs.python.org/3.14/library/string.templatelib.html#string.templatelib.Interpolation.expression).
+///
+/// The text includes whitespace inside the curly braces and ends before the first
+/// conversion, format specifier, or debug `=`.
+fn tstring_interpolation_expression(
+    interpolation: &ast::InterpolatedElement,
+    source: &str,
+) -> String {
+    let range = interpolation.range();
+    if range.len() < TextSize::new(2) {
+        return String::new();
+    }
+
+    let start = range.start() + TextSize::new(1);
+    let mut end = range.end() - TextSize::new(1);
+    if let Some(format_spec) = interpolation.format_spec.as_deref() {
+        // `format_spec.range` starts after the `:`.
+        end = format_spec.range.start() - TextSize::new(1);
+    }
+
+    let mut text = &source[usize::from(start)..usize::from(end)];
+    if let Some(conversion) = interpolation.conversion.to_char() {
+        let suffix_len = 1 + conversion.len_utf8();
+        if text.len() >= suffix_len {
+            text = &text[..text.len() - suffix_len];
+        }
+    }
+    if interpolation.debug_text.is_some() {
+        text = text.strip_suffix('=').unwrap_or(text);
+    }
+
+    normalize_newlines(text)
+}
+
+fn normalize_newlines(contents: &str) -> String {
+    if contents.contains('\r') {
+        contents.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        contents.to_string()
+    }
 }

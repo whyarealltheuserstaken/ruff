@@ -1079,3 +1079,160 @@ help: Remove duplicate union member `typing.Literal[f"{x}"]`
 147 + field54: typing.Literal[f"{x}"]  # Error (true duplicate)
 148 | field55: typing.Literal[f"{x =}"] | typing.Literal[f"{x=}"]  # OK (different debug text due to spaces)
     |
+
+PYI016 [*] Duplicate union member `typing.Literal[t"{a}"]`
+   --> PYI016.py:154:35
+    |
+152 | # t-string interpolations keep the original expression text at runtime.
+153 | field57: typing.Literal[t"{a}"] | typing.Literal[t"{b}"]  # OK (distinct interpolations)
+154 | field58: typing.Literal[t"{a}"] | typing.Literal[t"{a}"]  # Error (true duplicate)
+    |                                   ^^^^^^^^^^^^^^^^^^^^^^
+155 | field59: typing.Literal[t"{00}"] | typing.Literal[t"{000}"]  # OK (expression text "00" vs "000")
+156 | field60: typing.Literal[t"{ 0}"] | typing.Literal[t"{0}"]  # OK (expression text includes whitespace)
+    |
+help: Remove duplicate union member `typing.Literal[t"{a}"]`
+    |
+153 | field57: typing.Literal[t"{a}"] | typing.Literal[t"{b}"]  # OK (distinct interpolations)
+    - field58: typing.Literal[t"{a}"] | typing.Literal[t"{a}"]  # Error (true duplicate)
+154 + field58: typing.Literal[t"{a}"]  # Error (true duplicate)
+155 | field59: typing.Literal[t"{00}"] | typing.Literal[t"{000}"]  # OK (expression text "00" vs "000")
+    |
+
+PYI016 [*] Duplicate union member `typing.Literal[t"{a}"]`
+   --> PYI016.py:160:39
+    |
+158 | field62: typing.Literal[t"{a:.2f}"] | typing.Literal[t"{a:.3f}"]  # OK (different format specs)
+159 | field63: typing.Literal[t"{a}"] | typing.Literal[t"{a!r}"]  # OK (conversion vs no conversion)
+160 | field64: typing.Literal[t"{a}" t""] | typing.Literal[t"{a}"]  # Error (concatenated t-string equals t"{a}")
+    |                                       ^^^^^^^^^^^^^^^^^^^^^^
+161 | field65: typing.Literal[t"{a}" t"b"] | typing.Literal[t"{a}b"]  # Error (implicit concatenation)
+162 | field66: typing.Literal[f"{a}"] | typing.Literal[t"{a}"]  # OK (f-string vs t-string)
+    |
+help: Remove duplicate union member `typing.Literal[t"{a}"]`
+    |
+159 | field63: typing.Literal[t"{a}"] | typing.Literal[t"{a!r}"]  # OK (conversion vs no conversion)
+    - field64: typing.Literal[t"{a}" t""] | typing.Literal[t"{a}"]  # Error (concatenated t-string equals t"{a}")
+160 + field64: typing.Literal[t"{a}" t""]  # Error (concatenated t-string equals t"{a}")
+161 | field65: typing.Literal[t"{a}" t"b"] | typing.Literal[t"{a}b"]  # Error (implicit concatenation)
+    |
+
+PYI016 [*] Duplicate union member `typing.Literal[t"{a}b"]`
+   --> PYI016.py:161:40
+    |
+159 | field63: typing.Literal[t"{a}"] | typing.Literal[t"{a!r}"]  # OK (conversion vs no conversion)
+160 | field64: typing.Literal[t"{a}" t""] | typing.Literal[t"{a}"]  # Error (concatenated t-string equals t"{a}")
+161 | field65: typing.Literal[t"{a}" t"b"] | typing.Literal[t"{a}b"]  # Error (implicit concatenation)
+    |                                        ^^^^^^^^^^^^^^^^^^^^^^^
+162 | field66: typing.Literal[f"{a}"] | typing.Literal[t"{a}"]  # OK (f-string vs t-string)
+163 | field67: typing.Literal[f"{00}"] | typing.Literal[f"{000}"]  # Error (f-strings compare evaluated values)
+    |
+help: Remove duplicate union member `typing.Literal[t"{a}b"]`
+    |
+160 | field64: typing.Literal[t"{a}" t""] | typing.Literal[t"{a}"]  # Error (concatenated t-string equals t"{a}")
+    - field65: typing.Literal[t"{a}" t"b"] | typing.Literal[t"{a}b"]  # Error (implicit concatenation)
+161 + field65: typing.Literal[t"{a}" t"b"]  # Error (implicit concatenation)
+162 | field66: typing.Literal[f"{a}"] | typing.Literal[t"{a}"]  # OK (f-string vs t-string)
+    |
+
+PYI016 [*] Duplicate union member `typing.Literal[f"{0}"]`
+   --> PYI016.py:163:36
+    |
+161 | field65: typing.Literal[t"{a}" t"b"] | typing.Literal[t"{a}b"]  # Error (implicit concatenation)
+162 | field66: typing.Literal[f"{a}"] | typing.Literal[t"{a}"]  # OK (f-string vs t-string)
+163 | field67: typing.Literal[f"{00}"] | typing.Literal[f"{000}"]  # Error (f-strings compare evaluated values)
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+164 | field68: typing.Literal[t"{0x0=}"] | typing.Literal[t"{0x0=}"]  # Error (true duplicate; fix must keep 0x0)
+165 | field69: typing.Literal[t"{00}"] | typing.Literal[t"{00}"]  # Error (true duplicate; fix must keep 00)
+    |
+help: Remove duplicate union member `typing.Literal[f"{0}"]`
+    |
+162 | field66: typing.Literal[f"{a}"] | typing.Literal[t"{a}"]  # OK (f-string vs t-string)
+    - field67: typing.Literal[f"{00}"] | typing.Literal[f"{000}"]  # Error (f-strings compare evaluated values)
+163 + field67: typing.Literal[f"{0}"]  # Error (f-strings compare evaluated values)
+164 | field68: typing.Literal[t"{0x0=}"] | typing.Literal[t"{0x0=}"]  # Error (true duplicate; fix must keep 0x0)
+    |
+
+PYI016 [*] Duplicate union member `typing.Literal[t"{0x0=}"]`
+   --> PYI016.py:164:38
+    |
+162 | field66: typing.Literal[f"{a}"] | typing.Literal[t"{a}"]  # OK (f-string vs t-string)
+163 | field67: typing.Literal[f"{00}"] | typing.Literal[f"{000}"]  # Error (f-strings compare evaluated values)
+164 | field68: typing.Literal[t"{0x0=}"] | typing.Literal[t"{0x0=}"]  # Error (true duplicate; fix must keep 0x0)
+    |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+165 | field69: typing.Literal[t"{00}"] | typing.Literal[t"{00}"]  # Error (true duplicate; fix must keep 00)
+166 | field70: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{000}"]  # OK
+    |
+help: Remove duplicate union member `typing.Literal[t"{0x0=}"]`
+    |
+163 | field67: typing.Literal[f"{00}"] | typing.Literal[f"{000}"]  # Error (f-strings compare evaluated values)
+    - field68: typing.Literal[t"{0x0=}"] | typing.Literal[t"{0x0=}"]  # Error (true duplicate; fix must keep 0x0)
+164 + field68: typing.Literal[t"{0x0=}"]  # Error (true duplicate; fix must keep 0x0)
+165 | field69: typing.Literal[t"{00}"] | typing.Literal[t"{00}"]  # Error (true duplicate; fix must keep 00)
+    |
+
+PYI016 [*] Duplicate union member `typing.Literal[t"{00}"]`
+   --> PYI016.py:165:36
+    |
+163 | field67: typing.Literal[f"{00}"] | typing.Literal[f"{000}"]  # Error (f-strings compare evaluated values)
+164 | field68: typing.Literal[t"{0x0=}"] | typing.Literal[t"{0x0=}"]  # Error (true duplicate; fix must keep 0x0)
+165 | field69: typing.Literal[t"{00}"] | typing.Literal[t"{00}"]  # Error (true duplicate; fix must keep 00)
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^
+166 | field70: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{000}"]  # OK
+167 | field71: typing.Union[typing.Literal[t"{a}"], typing.Literal[t"{a}"]]  # Error
+    |
+help: Remove duplicate union member `typing.Literal[t"{00}"]`
+    |
+164 | field68: typing.Literal[t"{0x0=}"] | typing.Literal[t"{0x0=}"]  # Error (true duplicate; fix must keep 0x0)
+    - field69: typing.Literal[t"{00}"] | typing.Literal[t"{00}"]  # Error (true duplicate; fix must keep 00)
+165 + field69: typing.Literal[t"{00}"]  # Error (true duplicate; fix must keep 00)
+166 | field70: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{000}"]  # OK
+    |
+
+PYI016 [*] Duplicate union member `typing.Literal[t"{a}"]`
+   --> PYI016.py:167:47
+    |
+165 | field69: typing.Literal[t"{00}"] | typing.Literal[t"{00}"]  # Error (true duplicate; fix must keep 00)
+166 | field70: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{000}"]  # OK
+167 | field71: typing.Union[typing.Literal[t"{a}"], typing.Literal[t"{a}"]]  # Error
+    |                                               ^^^^^^^^^^^^^^^^^^^^^^
+168 | field72: typing.Literal[t"{a !r}"] | typing.Literal[t"{a!r}"]  # OK (expression text includes space before conversion)
+169 | field73: typing.Literal[t"{a=}"] | typing.Literal[t"{a}"]  # OK (debug specifier vs no debug specifier)
+    |
+help: Remove duplicate union member `typing.Literal[t"{a}"]`
+    |
+166 | field70: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{000}"]  # OK
+    - field71: typing.Union[typing.Literal[t"{a}"], typing.Literal[t"{a}"]]  # Error
+167 + field71: typing.Literal[t"{a}"]  # Error
+168 | field72: typing.Literal[t"{a !r}"] | typing.Literal[t"{a!r}"]  # OK (expression text includes space before conversion)
+    |
+
+PYI016 [*] Duplicate union member `typing.Literal[t"{a:{000}}"]`
+   --> PYI016.py:170:40
+    |
+168 | field72: typing.Literal[t"{a !r}"] | typing.Literal[t"{a!r}"]  # OK (expression text includes space before conversion)
+169 | field73: typing.Literal[t"{a=}"] | typing.Literal[t"{a}"]  # OK (debug specifier vs no debug specifier)
+170 | field74: typing.Literal[t"{a:{00}}"] | typing.Literal[t"{a:{000}}"]  # Error (format-spec interpolations evaluate to the same string)
+    |                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+171 | field75: typing.Literal[t"{a=}"] | typing.Literal[t"{a=}"]  # Error (true duplicate)
+    |
+help: Remove duplicate union member `typing.Literal[t"{a:{000}}"]`
+    |
+169 | field73: typing.Literal[t"{a=}"] | typing.Literal[t"{a}"]  # OK (debug specifier vs no debug specifier)
+    - field74: typing.Literal[t"{a:{00}}"] | typing.Literal[t"{a:{000}}"]  # Error (format-spec interpolations evaluate to the same string)
+170 + field74: typing.Literal[t"{a:{00}}"]  # Error (format-spec interpolations evaluate to the same string)
+171 | field75: typing.Literal[t"{a=}"] | typing.Literal[t"{a=}"]  # Error (true duplicate)
+    |
+
+PYI016 [*] Duplicate union member `typing.Literal[t"{a=}"]`
+   --> PYI016.py:171:36
+    |
+169 | field73: typing.Literal[t"{a=}"] | typing.Literal[t"{a}"]  # OK (debug specifier vs no debug specifier)
+170 | field74: typing.Literal[t"{a:{00}}"] | typing.Literal[t"{a:{000}}"]  # Error (format-spec interpolations evaluate to the same string)
+171 | field75: typing.Literal[t"{a=}"] | typing.Literal[t"{a=}"]  # Error (true duplicate)
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove duplicate union member `typing.Literal[t"{a=}"]`
+    |
+170 | field74: typing.Literal[t"{a:{00}}"] | typing.Literal[t"{a:{000}}"]  # Error (format-spec interpolations evaluate to the same string)
+    - field75: typing.Literal[t"{a=}"] | typing.Literal[t"{a=}"]  # Error (true duplicate)
+171 + field75: typing.Literal[t"{a=}"]  # Error (true duplicate)
+    |
